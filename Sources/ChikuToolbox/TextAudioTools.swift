@@ -45,7 +45,12 @@ enum TextAudioTools {
               recognizer.isAvailable else {
             throw ToolError.message("Speech recognizer is not available right now.")
         }
-        let request = SFSpeechURLRecognitionRequest(url: input)
+        // Speech wants an audio file; pull the audio track out of videos first.
+        var audioURL = input
+        if ["mp4", "mov", "m4v"].contains(input.pathExtension.lowercased()) {
+            audioURL = try await extractAudio(input)
+        }
+        let request = SFSpeechURLRecognitionRequest(url: audioURL)
         request.shouldReportPartialResults = false
         if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
         return try await withCheckedThrowingContinuation { cont in
@@ -59,6 +64,22 @@ enum TextAudioTools {
                 }
             }
         }
+    }
+
+    static func extractAudio(_ input: URL) async throws -> URL {
+        let asset = AVURLAsset(url: input)
+        guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
+            throw ToolError.message("Couldn't read the audio track of that video.")
+        }
+        let out = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chiku-audio-\(UUID().uuidString).m4a")
+        session.outputURL = out
+        session.outputFileType = .m4a
+        await session.export()
+        guard session.status == .completed else {
+            throw ToolError.message("Couldn't extract audio from that video.")
+        }
+        return out
     }
 
     static func cleanAudio(_ input: URL) throws -> URL {
@@ -84,6 +105,14 @@ final class AudioRecorder: ObservableObject {
     private var fileURL: URL?
 
     func start() throws {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: break
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .audio) { _ in }
+            throw ToolError.message("Allow microphone access in the prompt, then tap Start again.")
+        default:
+            throw ToolError.message("Microphone is blocked. Allow it in System Settings > Privacy & Security > Microphone.")
+        }
         let dir = try Output.folder()
         let url = dir.appendingPathComponent("recording.m4a")
         let settings: [String: Any] = [

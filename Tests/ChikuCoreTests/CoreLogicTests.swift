@@ -212,3 +212,54 @@ final class CoreLogicTests: XCTestCase {
         XCTAssertEqual(CoreLogic.humanBytes(Int(2_048)), "2.0 KB")
     }
 }
+
+final class CleanupLogicTests: XCTestCase {
+    let home = "/Users/tester"
+
+    func testSafePathsUnderHome() {
+        XCTAssertTrue(CleanupLogic.isSafeToOffer(path: "/Users/tester/Library/Caches/foo", home: home))
+        XCTAssertTrue(CleanupLogic.isSafeToOffer(path: "/Users/tester/Downloads/big.zip", home: home))
+    }
+    func testHomeItselfAndRootRefused() {
+        XCTAssertFalse(CleanupLogic.isSafeToOffer(path: home, home: home))
+        XCTAssertFalse(CleanupLogic.isSafeToOffer(path: "/", home: home))
+        XCTAssertFalse(CleanupLogic.isSafeToOffer(path: "", home: home))
+    }
+    func testSystemPathsRefused() {
+        for p in ["/System/Library/Caches", "/usr/local/bin/x", "/Library/Apple/foo",
+                  "/private/var/db/x", "/etc/hosts", "/Applications/Utilities/Terminal.app"] {
+            XCTAssertFalse(CleanupLogic.isSafeToOffer(path: p, home: home), p)
+        }
+    }
+    func testThirdPartyAppAllowedButNotDeeper() {
+        XCTAssertTrue(CleanupLogic.isSafeToOffer(path: "/Applications/Foo.app", home: home))
+        XCTAssertFalse(CleanupLogic.isSafeToOffer(path: "/Applications/Foo.app/Contents/MacOS/Foo", home: home))
+        XCTAssertFalse(CleanupLogic.isSafeToOffer(path: "/Applications", home: home))
+    }
+    func testOtherUsersRefused() {
+        XCTAssertFalse(CleanupLogic.isSafeToOffer(path: "/Users/someone/Library/Caches", home: home))
+    }
+    func testLeftoverPaths() {
+        let paths = CleanupLogic.leftoverRelativePaths(bundleID: "com.example.Foo", appName: "Foo")
+        XCTAssertTrue(paths.contains("Library/Preferences/com.example.Foo.plist"))
+        XCTAssertTrue(paths.contains("Library/Application Support/Foo"))
+        XCTAssertTrue(paths.allSatisfy { !$0.hasPrefix("/") })
+        XCTAssertEqual(CleanupLogic.leftoverRelativePaths(bundleID: "", appName: "").count, 0)
+    }
+    func testClassify() {
+        XCTAssertEqual(CleanupLogic.classify(sizeBytes: 200_000_000, ageDays: 400), .largeAndOld)
+        XCTAssertEqual(CleanupLogic.classify(sizeBytes: 200_000_000, ageDays: 10), .large)
+        XCTAssertEqual(CleanupLogic.classify(sizeBytes: 1_000, ageDays: 400), .old)
+        XCTAssertEqual(CleanupLogic.classify(sizeBytes: 1_000, ageDays: 10), .normal)
+    }
+    func testSystemBundleID() {
+        XCTAssertTrue(CleanupLogic.isSystemBundleID("com.apple.Safari"))
+        XCTAssertFalse(CleanupLogic.isSystemBundleID("com.example.Foo"))
+    }
+    func testCacheLocationsAreRelativeAndUnderLibraryOrDotfiles() {
+        for loc in CleanupLogic.cacheLocations {
+            XCTAssertFalse(loc.relativePath.hasPrefix("/"), loc.label)
+            XCTAssertFalse(loc.relativePath.contains(".."), loc.label)
+        }
+    }
+}

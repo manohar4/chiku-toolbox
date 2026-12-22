@@ -8,7 +8,12 @@ enum FileTools {
         var results: [String] = []
         for (i, file) in files.enumerated() {
             let base = file.deletingPathExtension().lastPathComponent
-            let newBase = CoreLogic.renameName(pattern: pattern, index: i, originalName: base)
+            let raw = CoreLogic.renameName(pattern: pattern, index: i, originalName: base)
+            let newBase = raw.replacingOccurrences(of: "/", with: "-")
+                .trimmingCharacters(in: .whitespaces)
+            guard !newBase.isEmpty, !newBase.hasPrefix(".") else {
+                results.append("\(file.lastPathComponent) → skipped, pattern made an empty name"); continue
+            }
             let ext = file.pathExtension
             let dest = file.deletingLastPathComponent()
                 .appendingPathComponent(ext.isEmpty ? newBase : "\(newBase).\(ext)")
@@ -60,7 +65,8 @@ enum FileTools {
         var rows: [(String, Int64)] = []
         for child in children {
             var total: Int64 = 0
-            if let walker = fm.enumerator(at: child, includingPropertiesForKeys: [.fileSizeKey],
+            let isDir = (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            if isDir, let walker = fm.enumerator(at: child, includingPropertiesForKeys: [.fileSizeKey],
                                            options: [.skipsHiddenFiles]) {
                 for case let url as URL in walker {
                     total += Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
@@ -98,6 +104,9 @@ final class KeepAwake: ObservableObject {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/caffeinate")
         p.arguments = ["-d", "-i", "-t", String(minutes * 60)]
+        p.terminationHandler = { [weak self] _ in
+            DispatchQueue.main.async { self?.activeUntil = nil; self?.proc = nil }
+        }
         try? p.run()
         proc = p
         activeUntil = Date().addingTimeInterval(Double(minutes * 60))

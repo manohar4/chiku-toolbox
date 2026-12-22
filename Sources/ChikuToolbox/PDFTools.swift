@@ -1,6 +1,7 @@
 import Foundation
 import PDFKit
 import AppKit
+import ChikuCore
 
 enum PDFTools {
     static func open(_ url: URL) throws -> PDFDocument {
@@ -22,7 +23,7 @@ enum PDFTools {
         for url in inputs {
             let doc = try open(url)
             for i in 0..<doc.pageCount {
-                if let page = doc.page(at: i) { merged.insert(page, at: merged.pageCount) }
+                if let page = doc.page(at: i)?.copy() as? PDFPage { merged.insert(page, at: merged.pageCount) }
             }
         }
         return try write(merged, name: "merged")
@@ -30,28 +31,27 @@ enum PDFTools {
 
     static func split(_ input: URL, rangeText: String) throws -> URL {
         let doc = try open(input)
+        guard doc.pageCount > 0 else { throw ToolError.message("That PDF has no pages.") }
         let dir = try Output.folder()
-        let pages: [Int]
         if rangeText.trimmingCharacters(in: .whitespaces).isEmpty {
-            pages = Array(0..<doc.pageCount)
-            for i in pages {
+            for i in 0..<doc.pageCount {
                 let single = PDFDocument()
-                if let p = doc.page(at: i) { single.insert(p, at: 0) }
-                single.write(to: dir.appendingPathComponent("\(base(input, ""))-page-\(i + 1).pdf"))
+                if let p = doc.page(at: i)?.copy() as? PDFPage { single.insert(p, at: 0) }
+                guard single.write(to: dir.appendingPathComponent("\(base(input, ""))-page-\(i + 1).pdf")) else {
+                    throw ToolError.message("Could not write page \(i + 1).")
+                }
             }
             return dir
         }
-        // e.g. "2-5" or "3"
-        let parts = rangeText.split(separator: "-").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-        guard let first = parts.first, first >= 1, first <= doc.pageCount else {
-            throw ToolError.message("Enter a page or range like 2-5 (document has \(doc.pageCount) pages).")
+        guard let pages = CoreLogic.parsePageRange(rangeText, pageCount: doc.pageCount), !pages.isEmpty else {
+            throw ToolError.message("Enter pages like 2-5 or 1,3 (this PDF has \(doc.pageCount) pages).")
         }
-        let last = min(parts.count > 1 ? parts[1] : first, doc.pageCount)
         let out = PDFDocument()
-        for i in (first - 1)..<last {
-            if let p = doc.page(at: i) { out.insert(p, at: out.pageCount) }
+        for i in pages {
+            if let p = doc.page(at: i)?.copy() as? PDFPage { out.insert(p, at: out.pageCount) }
         }
-        let url = dir.appendingPathComponent(base(input, "-pages-\(first)-\(last)") + ".pdf")
+        let label = pages.count == 1 ? "page-\(pages[0] + 1)" : "pages-\(pages.first! + 1)-\(pages.last! + 1)"
+        let url = dir.appendingPathComponent(base(input, "-\(label)") + ".pdf")
         guard out.write(to: url) else { throw ToolError.message("Could not write PDF.") }
         return url
     }
@@ -71,6 +71,7 @@ enum PDFTools {
                   let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: quality]),
                   let small = NSImage(data: jpeg),
                   let newPage = PDFPage(image: small) else { continue }
+            newPage.setBounds(bounds, for: .mediaBox) // keep original page size
             out.insert(newPage, at: out.pageCount)
         }
         guard out.pageCount > 0 else { throw ToolError.message("Compression produced no pages.") }
@@ -79,6 +80,7 @@ enum PDFTools {
 
     static func sign(_ input: URL, signature: String, pageNumber: Int) throws -> URL {
         let doc = try open(input)
+        guard doc.pageCount > 0 else { throw ToolError.message("That PDF has no pages.") }
         let index = max(0, min(pageNumber - 1, doc.pageCount - 1))
         guard let page = doc.page(at: index) else { throw ToolError.message("Page not found.") }
         let bounds = page.bounds(for: .mediaBox)
@@ -98,6 +100,8 @@ enum PDFTools {
         let doc = try open(input)
         let out = PDFDocument()
         var hits = 0
+        let selections = words.filter { !$0.isEmpty }
+            .flatMap { doc.findString($0, withOptions: [.caseInsensitive]) }
         for i in 0..<doc.pageCount {
             guard let page = doc.page(at: i) else { continue }
             let bounds = page.bounds(for: .mediaBox)
@@ -108,15 +112,11 @@ enum PDFTools {
             canvas.lockFocus()
             image.draw(in: NSRect(origin: .zero, size: size))
             NSColor.black.setFill()
-            for word in words where !word.isEmpty {
-                for selection in doc.findString(word, withOptions: [.caseInsensitive]) {
-                    for selPage in selection.pages where selPage == page {
-                        let r = selection.bounds(for: page)
-                        NSRect(x: r.minX * scale, y: r.minY * scale,
-                               width: r.width * scale, height: r.height * scale).fill()
-                        hits += 1
-                    }
-                }
+            for selection in selections where selection.pages.contains(page) {
+                let r = selection.bounds(for: page)
+                NSRect(x: r.minX * scale, y: r.minY * scale,
+                       width: r.width * scale, height: r.height * scale).fill()
+                hits += 1
             }
             canvas.unlockFocus()
             if let newPage = PDFPage(image: canvas) { out.insert(newPage, at: out.pageCount) }
@@ -179,10 +179,5 @@ enum PDFTools {
         return out
     }
 
-    static func xmlEscape(_ s: String) -> String {
-        s.replacingOccurrences(of: "&", with: "&amp;")
-         .replacingOccurrences(of: "<", with: "&lt;")
-         .replacingOccurrences(of: ">", with: "&gt;")
-         .replacingOccurrences(of: "\"", with: "&quot;")
-    }
+    static func xmlEscape(_ s: String) -> String { CoreLogic.xmlEscape(s) }
 }

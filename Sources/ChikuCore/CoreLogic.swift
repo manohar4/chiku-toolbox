@@ -227,3 +227,102 @@ public enum CoreLogic {
         humanBytes(Int64(bytes))
     }
 }
+
+// MARK: - Cleanup safety logic
+
+public enum CleanupLogic {
+    /// Paths we will never offer to trash, whatever the scan finds.
+    public static let protectedPrefixes = [
+        "/System", "/usr", "/bin", "/sbin", "/etc", "/private/etc",
+        "/private/var/db", "/Library/Apple", "/Applications/Utilities"
+    ]
+
+    /// A path may be offered for cleanup only if it lives under the user's
+    /// home folder (or is a third-party app in /Applications) and is not
+    /// in a system-protected location. The home folder itself is never ok.
+    public static func isSafeToOffer(path: String, home: String) -> Bool {
+        let p = normalize(path), h = normalize(home)
+        guard !p.isEmpty, p != "/", p != h else { return false }
+        for prefix in protectedPrefixes where p == prefix || p.hasPrefix(prefix + "/") {
+            return false
+        }
+        if p.hasPrefix(h + "/") { return true }
+        // Third-party apps: /Applications/<Name>.app only, nothing deeper
+        // at scan time (leftovers live under home and pass the check above).
+        if p.hasPrefix("/Applications/"), p.hasSuffix(".app"),
+           !p.dropFirst("/Applications/".count).contains("/") {
+            return true
+        }
+        return false
+    }
+
+    private static func normalize(_ path: String) -> String {
+        var p = path
+        while p.count > 1, p.hasSuffix("/") { p.removeLast() }
+        return p
+    }
+
+    /// Known rebuildable cache/log locations, relative to home.
+    /// (label, relative path) — sizes are measured at scan time.
+    public static let cacheLocations: [(label: String, relativePath: String)] = [
+        ("User caches", "Library/Caches"),
+        ("User logs", "Library/Logs"),
+        ("Xcode DerivedData", "Library/Developer/Xcode/DerivedData"),
+        ("Xcode archives", "Library/Developer/Xcode/Archives"),
+        ("iOS device backups", "Library/Application Support/MobileSync/Backup"),
+        ("Safari cache", "Library/Containers/com.apple.Safari/Data/Library/Caches"),
+        ("Chrome cache", "Library/Caches/Google/Chrome"),
+        ("Homebrew cache", "Library/Caches/Homebrew"),
+        ("npm cache", ".npm/_cacache"),
+        ("pip cache", "Library/Caches/pip"),
+        ("Trash", ".Trash")
+    ]
+
+    /// Where an app typically leaves files, relative to home, given its
+    /// bundle ID and display name. Candidates only — caller checks existence.
+    public static func leftoverRelativePaths(bundleID: String, appName: String) -> [String] {
+        var paths: [String] = []
+        if !bundleID.isEmpty {
+            paths += [
+                "Library/Application Support/\(bundleID)",
+                "Library/Caches/\(bundleID)",
+                "Library/Preferences/\(bundleID).plist",
+                "Library/Containers/\(bundleID)",
+                "Library/Group Containers/\(bundleID)",
+                "Library/Logs/\(bundleID)",
+                "Library/Saved Application State/\(bundleID).savedState",
+                "Library/WebKit/\(bundleID)",
+                "Library/HTTPStorages/\(bundleID)",
+                "Library/Cookies/\(bundleID).binarycookies"
+            ]
+        }
+        if !appName.isEmpty, appName != bundleID {
+            paths += [
+                "Library/Application Support/\(appName)",
+                "Library/Caches/\(appName)",
+                "Library/Logs/\(appName)"
+            ]
+        }
+        return paths
+    }
+
+    public enum FileFlag: Equatable { case large, old, largeAndOld, normal }
+
+    public static func classify(sizeBytes: Int64, ageDays: Int,
+                                largeThreshold: Int64 = 100_000_000,
+                                oldThresholdDays: Int = 365) -> FileFlag {
+        let large = sizeBytes >= largeThreshold
+        let old = ageDays >= oldThresholdDays
+        switch (large, old) {
+        case (true, true): return .largeAndOld
+        case (true, false): return .large
+        case (false, true): return .old
+        case (false, false): return .normal
+        }
+    }
+
+    /// Apple/system bundle IDs we refuse to uninstall.
+    public static func isSystemBundleID(_ bundleID: String) -> Bool {
+        bundleID.hasPrefix("com.apple.")
+    }
+}

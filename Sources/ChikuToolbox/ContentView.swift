@@ -3,10 +3,16 @@ import SwiftUI
 struct ContentView: View {
     @State private var selected: Tool? = .compressVideo
     @State private var search = ""
+    @FocusState private var searchFocused: Bool
 
     private var filtered: [Tool] {
-        search.isEmpty ? Tool.allCases
-            : Tool.allCases.filter { $0.title.localizedCaseInsensitiveContains(search) }
+        let query = search.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return Tool.allCases }
+        return Tool.allCases.filter {
+            $0.title.localizedCaseInsensitiveContains(query)
+                || $0.subtitle.localizedCaseInsensitiveContains(query)
+                || $0.category.rawValue.localizedCaseInsensitiveContains(query)
+        }
     }
 
     var body: some View {
@@ -17,23 +23,39 @@ struct ContentView: View {
                     if !tools.isEmpty {
                         Section {
                             ForEach(tools) { tool in
-                                Label(tool.title, systemImage: tool.icon).tag(tool)
+                                Label(tool.title, systemImage: tool.icon)
+                                    .tag(tool)
+                                    .help(tool.subtitle)
                             }
                         } header: {
-                            Label(category.rawValue, systemImage: category.icon)
+                            Text(category.rawValue)
                         }
                     }
                 }
             }
-            .navigationSplitViewColumnWidth(min: 220, ideal: 250)
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 210, ideal: 240, max: 300)
             .searchable(text: $search, prompt: "Search tools")
+            .searchFocused($searchFocused)
+            .overlay {
+                if filtered.isEmpty {
+                    ContentUnavailableView.search(text: search)
+                }
+            }
         } detail: {
             if let selected {
                 ToolView(tool: selected).id(selected)
             } else {
-                Text("Pick a tool").foregroundStyle(.secondary)
+                ContentUnavailableView("Pick a tool", systemImage: "wrench.and.screwdriver",
+                                       description: Text("Choose one from the list on the left."))
             }
         }
-        .frame(minWidth: 860, minHeight: 560)
+        .frame(minWidth: 880, minHeight: 580)
+        .background {
+            // Cmd-F jumps to search, like every other Mac app.
+            Button("") { searchFocused = true }
+                .keyboardShortcut("f", modifiers: .command)
+                .opacity(0)
+        }
     }
 }

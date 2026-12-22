@@ -34,10 +34,17 @@ enum Shell {
         proc.executableURL = URL(fileURLWithPath: launchPath)
         proc.arguments = args
         let pipe = Pipe(); proc.standardOutput = pipe; proc.standardError = pipe
-        try proc.run(); proc.waitUntilExit()
-        let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        try proc.run()
+        // Read before waiting: tools like ffmpeg/yt-dlp print a lot, and
+        // waiting first deadlocks once the pipe buffer fills.
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        let out = String(data: data, encoding: .utf8) ?? ""
         if proc.terminationStatus != 0 {
-            throw ToolError.message(out.isEmpty ? "Command failed (\(proc.terminationStatus))" : String(out.suffix(1200)))
+            let tail = out.split(separator: "\n").suffix(6).joined(separator: "\n")
+            throw ToolError.message(tail.isEmpty
+                ? "That didn't work (exit code \(proc.terminationStatus))."
+                : "That didn't work:\n\(tail)")
         }
         return out
     }

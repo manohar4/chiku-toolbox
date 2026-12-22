@@ -2,7 +2,7 @@ import Foundation
 
 enum Category: String, CaseIterable, Identifiable {
     case video = "Video", images = "Images", docs = "PDF & Docs",
-         textAudio = "Text & Audio", filesMac = "Files & Mac"
+         textAudio = "Text & Audio", filesMac = "Files & Mac", cleanup = "Cleanup"
     var id: String { rawValue }
     var icon: String {
         switch self {
@@ -11,6 +11,7 @@ enum Category: String, CaseIterable, Identifiable {
         case .docs: return "doc.richtext"
         case .textAudio: return "waveform"
         case .filesMac: return "folder"
+        case .cleanup: return "sparkles"
         }
     }
 }
@@ -21,6 +22,7 @@ enum Tool: String, CaseIterable, Identifiable {
     case mergePDF, splitPDF, compressPDF, signPDF, redactPDF, pdfToWord
     case transcribe, extractText, cleanAudio, recordAudio
     case batchRename, findDuplicates, qrCode, storageExplorer, batteryHealth, keepAwake
+    case largeOldFiles, cacheCleaner, appUninstaller, loginItems, trashManager, diskBreakdown
 
     var id: String { rawValue }
     var category: Category {
@@ -30,6 +32,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .mergePDF, .splitPDF, .compressPDF, .signPDF, .redactPDF, .pdfToWord: return .docs
         case .transcribe, .extractText, .cleanAudio, .recordAudio: return .textAudio
         case .batchRename, .findDuplicates, .qrCode, .storageExplorer, .batteryHealth, .keepAwake: return .filesMac
+        case .largeOldFiles, .cacheCleaner, .appUninstaller, .loginItems, .trashManager, .diskBreakdown: return .cleanup
         }
     }
     var title: String {
@@ -60,6 +63,12 @@ enum Tool: String, CaseIterable, Identifiable {
         case .storageExplorer: return "Storage Explorer"
         case .batteryHealth: return "Battery Health"
         case .keepAwake: return "Keep Awake"
+        case .largeOldFiles: return "Large & Old Files"
+        case .cacheCleaner: return "Caches & Logs"
+        case .appUninstaller: return "App Uninstaller"
+        case .loginItems: return "Login Items"
+        case .trashManager: return "Trash"
+        case .diskBreakdown: return "Disk Breakdown"
         }
     }
     var subtitle: String {
@@ -90,6 +99,12 @@ enum Tool: String, CaseIterable, Identifiable {
         case .storageExplorer: return "What is filling a folder"
         case .batteryHealth: return "Charge, cycles and condition"
         case .keepAwake: return "Stop sleep for a while"
+        case .largeOldFiles: return "Find big or forgotten files"
+        case .cacheCleaner: return "Rebuildable caches, with sizes"
+        case .appUninstaller: return "App plus its leftover files"
+        case .loginItems: return "What opens when you log in"
+        case .trashManager: return "See and empty the Trash"
+        case .diskBreakdown: return "Where your disk space went"
         }
     }
     var icon: String {
@@ -120,6 +135,12 @@ enum Tool: String, CaseIterable, Identifiable {
         case .storageExplorer: return "internaldrive"
         case .batteryHealth: return "battery.75percent"
         case .keepAwake: return "cup.and.saucer"
+        case .largeOldFiles: return "externaldrive.badge.magnifyingglass"
+        case .cacheCleaner: return "trash.slash"
+        case .appUninstaller: return "xmark.bin"
+        case .loginItems: return "person.crop.circle.badge.clock"
+        case .trashManager: return "trash"
+        case .diskBreakdown: return "chart.pie"
         }
     }
     /// File types accepted by drag & drop / picker (empty = no file input)
@@ -132,7 +153,7 @@ enum Tool: String, CaseIterable, Identifiable {
             if self == .extractText { return ["png", "jpg", "jpeg", "heic", "tiff", "pdf"] }
             if self == .recordAudio { return [] }
             return ["mp3", "m4a", "wav", "mp4", "mov", "aac", "flac"]
-        case .filesMac: return []
+        case .filesMac, .cleanup: return []
         }
     }
     private var tool: Tool { self }

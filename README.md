@@ -1,7 +1,7 @@
 # Chiku Toolbox
 
-A free, open-source toolbox for macOS: 25 everyday tools for video, images,
-PDFs, text/audio and files — in one native SwiftUI app. Everything runs on
+A free, open-source toolbox for macOS: 31 everyday tools for video, images,
+PDFs, text/audio, files and safe Mac cleanup — in one native SwiftUI app. Everything runs on
 your Mac; files are never uploaded anywhere.
 
 **100% open source, no paid dependencies.** MIT licensed (see `LICENSE`).
@@ -32,7 +32,7 @@ open "Chiku Toolbox.app"
 swift test          # run unit tests
 ```
 
-Optional tools (only 2 of the 25 need them; the app tells you if missing):
+Optional tools (only 2 of the 31 need them; the app tells you if missing):
 
 ```bash
 brew install ffmpeg yt-dlp
@@ -47,12 +47,24 @@ brew install ffmpeg yt-dlp
 | PDF & Docs | Merge, Split, Compress, Sign, Redact, PDF to Word |
 | Text & Audio | Transcribe, Extract Text (OCR), Clean Up Audio², Record Audio |
 | Files & Mac | Batch Rename, Find Duplicates, QR Code (make/read, incl. Wi-Fi), Storage Explorer, Battery Health, Keep Awake |
+| Cleanup | Large & Old Files, Caches & Logs, App Uninstaller, Login Items, Trash, Disk Breakdown |
 
 ¹ needs yt-dlp · ² needs ffmpeg
 
 Results land in `~/Downloads/ChikuToolbox/<date>/` and Finder opens on the
 result. Originals are never modified — except Batch Rename, which renames in
 place (that's its job; it skips name collisions).
+
+## Cleanup safety
+
+Cleanup tools scan first and show sizes; nothing is pre-selected and
+nothing is removed by scanning. Removal always goes to the **Trash**
+(restorable until you empty it) — the only permanent action is the Trash
+tool's explicit, confirmed "Empty Trash". System-protected paths
+(`/System`, `/usr`, …) are refused in code, Apple system apps can't be
+uninstalled, and cache cleaning trashes contents but keeps the folders.
+See `docs/CLEANUP-RESEARCH.md` for how this compares with CleanMyMac,
+DaisyDisk, CCleaner, AppCleaner and OnyX.
 
 ## Honest notes / limitations
 

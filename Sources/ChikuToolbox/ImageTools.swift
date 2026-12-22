@@ -7,9 +7,18 @@ import UniformTypeIdentifiers
 
 enum ImageTools {
     static func loadCGImage(_ url: URL) throws -> CGImage {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
-            throw ToolError.message("Could not open image.")
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+            throw ToolError.message("Could not open that image.")
+        }
+        // Thumbnail API with transform applies EXIF orientation, so portrait
+        // phone photos don't come out sideways.
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 20000
+        ]
+        guard let img = CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary) else {
+            throw ToolError.message("Could not open that image.")
         }
         return img
     }
@@ -56,6 +65,10 @@ enum ImageTools {
             throw ToolError.message("Could not create canvas.")
         }
         ctx.interpolationQuality = .high
+        if ext == "jpg" { // JPEG has no transparency: paint white first
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        }
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         guard let out = ctx.makeImage() else { throw ToolError.message("Resize failed.") }
         return try save(out, name: baseName(input, "-\(width)px"), ext: ext)
@@ -116,10 +129,15 @@ enum ImageTools {
             ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: h), end: CGPoint(x: w, y: 0), options: [])
         }
         let rect = CGRect(x: padding, y: padding, width: CGFloat(image.width), height: CGFloat(image.height))
+        let path = CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
+        // Shadow first (unclipped, or it would be cut off), then the image.
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: -12), blur: 32,
                       color: NSColor.black.withAlphaComponent(0.35).cgColor)
-        let path = CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
+        ctx.setFillColor(NSColor.white.cgColor)
+        ctx.addPath(path); ctx.fillPath()
+        ctx.restoreGState()
+        ctx.saveGState()
         ctx.addPath(path); ctx.clip()
         ctx.draw(image, in: rect)
         ctx.restoreGState()
@@ -133,10 +151,18 @@ enum ImageTools {
         filter.setValue(Data(text.utf8), forKey: "inputMessage")
         filter.setValue("M", forKey: "inputCorrectionLevel")
         guard let output = filter.outputImage else { throw ToolError.message("QR generation failed.") }
-        let scaled = output.transformed(by: CGAffineTransform(scaleX: 12, y: 12))
-        guard let cg = CIContext().createCGImage(scaled, from: scaled.extent) else {
+        guard let small = CIContext().createCGImage(output, from: output.extent) else {
             throw ToolError.message("QR rendering failed.")
         }
+        let side = small.width * 12
+        guard let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            throw ToolError.message("QR rendering failed.")
+        }
+        ctx.interpolationQuality = .none // keep modules sharp, not blurry
+        ctx.draw(small, in: CGRect(x: 0, y: 0, width: side, height: side))
+        guard let cg = ctx.makeImage() else { throw ToolError.message("QR rendering failed.") }
         return try save(cg, name: "qr-code")
     }
     static func readQR(_ input: URL) throws -> String {

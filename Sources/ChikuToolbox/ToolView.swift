@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import UniformTypeIdentifiers
 import ChikuCore
 
@@ -13,35 +14,65 @@ struct ToolView: View {
     @State private var choice = ""
     @State private var flag = false
     @State private var status = ""
+    @State private var statusIsError = false
+    @State private var lastOutput: URL?
     @State private var outputText = ""
     @State private var busy = false
     @State private var dropTargeted = false
-    @StateObject private var recorder = AudioRecorder()
-    @StateObject private var keepAwake = KeepAwake()
+    @EnvironmentObject private var recorder: AudioRecorder
+    @EnvironmentObject private var keepAwake: KeepAwake
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 20) {
                 header
                 controls
-                if busy { ProgressView("Working…") }
+                    .disabled(busy)
+                if busy {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("Working…").foregroundStyle(.secondary)
+                    }
+                }
                 if !status.isEmpty {
-                    Text(status).font(.callout).textSelection(.enabled)
-                        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+                    statusCard
                 }
                 if !outputText.isEmpty {
-                    TextEditor(text: $outputText).font(.body.monospaced())
-                        .frame(minHeight: 220)
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(.quaternary))
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Result").font(.headline)
+                            Spacer()
+                            Button("Copy") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(outputText, forType: .string)
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                        TextEditor(text: $outputText).font(.body.monospaced())
+                            .frame(minHeight: 220)
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(.quaternary))
+                    }
                 }
-                Text("Results go to ~/Downloads/ChikuToolbox/<date>/. Originals are never changed (except Batch Rename, which renames in place).")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text("Results go to ~/Downloads/ChikuToolbox/. Originals are never changed, except Batch Rename, which renames in place.")
+                    .font(.caption).foregroundStyle(.tertiary)
             }
-            .padding(24)
+            .padding(28)
+            .frame(maxWidth: 720, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .navigationTitle(tool.title)
-        .onAppear { choice = defaultChoice }
+        .onAppear { applyDefaults() }
+        .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
+            handleDrop(providers)
+        }
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(Color.accentColor, lineWidth: 2)
+                    .padding(10)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 
     private var header: some View {
@@ -57,6 +88,54 @@ struct ToolView: View {
         }
     }
 
+    private var statusCard: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: statusIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .foregroundStyle(statusIsError ? Color.orange : Color.green)
+            Text(status).font(.callout).textSelection(.enabled)
+            Spacer()
+            if let lastOutput, !statusIsError {
+                Button("Show in Finder") { Output.reveal(lastOutput) }
+                    .buttonStyle(.borderless)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func applyDefaults() {
+        choice = defaultChoice
+        switch tool {
+        case .trimVideo: number1 = "0"; number2 = "10"
+        case .resizeImage: number2 = "1200"
+        case .signPDF: number1 = "1"
+        case .keepAwake: number1 = "30"
+        default: break
+        }
+    }
+
+    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        let multiple = tool == .mergePDF || tool == .batchRename
+        for provider in providers {
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                guard let url else { return }
+                DispatchQueue.main.async {
+                    var isDir: ObjCBool = false
+                    FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+                    if isDir.boolValue {
+                        folder = url
+                    } else if multiple {
+                        if !files.contains(url) { files.append(url) }
+                    } else {
+                        files = [url]
+                    }
+                }
+            }
+        }
+        return true
+    }
+
     private var defaultChoice: String {
         switch tool {
         case .convertVideo: return "mp4"
@@ -66,6 +145,9 @@ struct ToolView: View {
     }
 
     @ViewBuilder private var controls: some View {
+        if tool.category == .cleanup {
+            CleanupView(tool: tool)
+        } else {
         switch tool {
         case .downloadVideo:
             TextField("Paste video link", text: $text1).textFieldStyle(.roundedBorder)
@@ -77,31 +159,46 @@ struct ToolView: View {
                 runButton("Make QR Code")
                 Button("Read QR from Image…") {
                     if let f = Picker.files(extensions: ["png", "jpg", "jpeg", "heic"]).first {
-                        runSync { outputText = try ImageTools.readQR(f); return "QR contents shown below." }
+                        runSync {
+                            let value = try ImageTools.readQR(f)
+                            Task { @MainActor in outputText = value }
+                            return "QR contents shown below."
+                        }
                     }
                 }
             }
             Text("Wi-Fi QR: type ssid/password as  wifi:YourSSID/YourPassword").font(.caption).foregroundStyle(.secondary)
         case .recordAudio:
             if recorder.isRecording {
+                Label("Recording…", systemImage: "record.circle.fill")
+                    .foregroundStyle(.red)
                 Button("Stop Recording", role: .destructive) {
                     if let url = recorder.stop() { finish(url, "Saved recording") }
                 }
             } else {
                 Button("Start Recording") {
-                    do { try recorder.start(); status = "Recording… speak now." }
-                    catch { status = error.localizedDescription }
+                    do { try recorder.start(); status = "Recording… speak now."; statusIsError = false }
+                    catch { status = error.localizedDescription; statusIsError = true }
                 }
             }
         case .keepAwake:
             HStack {
-                TextField("Minutes", text: $number1).frame(width: 90).textFieldStyle(.roundedBorder)
+                LabeledContent("Minutes") {
+                    TextField("30", text: $number1).frame(width: 70).textFieldStyle(.roundedBorder)
+                }
                 Button("Keep Awake") {
                     let mins = max(1, Int(number1) ?? 30)
                     keepAwake.start(minutes: mins)
                     status = "Mac will stay awake for \(mins) minutes."
+                    statusIsError = false
                 }
-                Button("Stop") { keepAwake.stop(); status = "Keep Awake stopped." }
+                Button("Stop") { keepAwake.stop(); status = "Keep Awake stopped."; statusIsError = false }
+                    .disabled(keepAwake.activeUntil == nil)
+            }
+            if let until = keepAwake.activeUntil {
+                Label("Staying awake until \(until.formatted(date: .omitted, time: .shortened))",
+                      systemImage: "cup.and.saucer.fill")
+                    .foregroundStyle(.secondary)
             }
         case .batteryHealth:
             runButton("Check Battery")
@@ -118,22 +215,29 @@ struct ToolView: View {
             toolOptions
             runButton("Run \(tool.title)")
         }
+        }
     }
 
     @ViewBuilder private var toolOptions: some View {
         switch tool {
         case .trimVideo:
-            HStack {
-                TextField("Start (sec)", text: $number1).textFieldStyle(.roundedBorder)
-                TextField("End (sec)", text: $number2).textFieldStyle(.roundedBorder)
+            HStack(spacing: 16) {
+                LabeledContent("Start (sec)") {
+                    TextField("0", text: $number1).frame(width: 80).textFieldStyle(.roundedBorder)
+                }
+                LabeledContent("End (sec)") {
+                    TextField("10", text: $number2).frame(width: 80).textFieldStyle(.roundedBorder)
+                }
             }
         case .convertVideo:
             Picker("Format", selection: $choice) {
                 Text("MP4").tag("mp4"); Text("MOV").tag("mov"); Text("M4V").tag("m4v")
             }.pickerStyle(.segmented).frame(width: 260)
         case .resizeImage:
-            HStack {
-                TextField("Width (px)", text: $number2).frame(width: 120).textFieldStyle(.roundedBorder)
+            HStack(spacing: 16) {
+                LabeledContent("Width (px)") {
+                    TextField("1200", text: $number2).frame(width: 90).textFieldStyle(.roundedBorder)
+                }
                 Picker("Format", selection: $choice) {
                     Text("PNG").tag("png"); Text("JPEG").tag("jpg")
                 }.pickerStyle(.segmented).frame(width: 180)
@@ -142,9 +246,11 @@ struct ToolView: View {
             TextField("Pages, e.g. 2-5 (empty = every page separate)", text: $text1)
                 .textFieldStyle(.roundedBorder)
         case .signPDF:
-            HStack {
+            HStack(spacing: 16) {
                 TextField("Your name / signature", text: $text1).textFieldStyle(.roundedBorder)
-                TextField("Page", text: $number1).frame(width: 80).textFieldStyle(.roundedBorder)
+                LabeledContent("Page") {
+                    TextField("1", text: $number1).frame(width: 60).textFieldStyle(.roundedBorder)
+                }
             }
         case .redactPDF:
             TextField("Words to black out, comma separated", text: $text1).textFieldStyle(.roundedBorder)
@@ -154,62 +260,97 @@ struct ToolView: View {
     }
 
     private func filePicker(multiple: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Button(multiple ? "Choose Files…" : "Choose File…") {
-                    files = Picker.files(extensions: tool.acceptedExtensions, multiple: multiple)
-                }
-                Text(files.isEmpty ? "or drop files here" :
-                     files.map { "\($0.lastPathComponent) (\($0.sizeString))" }.joined(separator: ", "))
-                    .foregroundStyle(.secondary).lineLimit(2)
-            }
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6]))
-                .foregroundStyle(dropTargeted ? Color.accentColor : .secondary)
-                .frame(height: 64)
-                .overlay(Text("Drop here").foregroundStyle(.secondary))
-                .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
-                    for provider in providers {
-                        _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                            if let url { DispatchQueue.main.async {
-                                if multiple { files.append(url) } else { files = [url] }
-                            } }
+        VStack(alignment: .leading, spacing: 10) {
+            if files.isEmpty {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6]))
+                    .foregroundStyle(dropTargeted ? Color.accentColor : Color.secondary.opacity(0.5))
+                    .frame(height: 92)
+                    .overlay {
+                        VStack(spacing: 6) {
+                            Image(systemName: "arrow.down.doc")
+                                .font(.title3).foregroundStyle(.secondary)
+                            Text(multiple ? "Drop files here" : "Drop a file here")
+                                .foregroundStyle(.secondary)
+                            Button(multiple ? "Choose Files…" : "Choose File…") {
+                                files = Picker.files(extensions: tool.acceptedExtensions, multiple: multiple)
+                            }
                         }
                     }
-                    return true
+            } else {
+                ForEach(files, id: \.self) { file in
+                    HStack(spacing: 8) {
+                        Image(systemName: "doc").foregroundStyle(.secondary)
+                        Text(file.lastPathComponent).lineLimit(1)
+                        Text(file.sizeString).foregroundStyle(.secondary).font(.caption)
+                        Spacer()
+                        Button {
+                            files.removeAll { $0 == file }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Remove")
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
                 }
+                HStack {
+                    Button(multiple ? "Add More…" : "Choose a Different File…") {
+                        let picked = Picker.files(extensions: tool.acceptedExtensions, multiple: multiple)
+                        if multiple { files += picked.filter { !files.contains($0) } }
+                        else if !picked.isEmpty { files = picked }
+                    }
+                    if multiple && files.count > 1 {
+                        Button("Clear All") { files = [] }
+                    }
+                }
+            }
         }
     }
 
     private var folderPicker: some View {
-        HStack {
+        HStack(spacing: 10) {
             Button("Choose Folder…") { folder = Picker.folder() }
-            Text(folder?.path ?? "No folder chosen").foregroundStyle(.secondary).lineLimit(1)
+            if let folder {
+                Label(folder.lastPathComponent, systemImage: "folder")
+                    .lineLimit(1).help(folder.path)
+            } else {
+                Text("No folder chosen — or drop one anywhere in this window")
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
     private func runButton(_ title: String) -> some View {
-        Button(title) { run() }.buttonStyle(.borderedProminent).disabled(busy)
+        Button(title) { run() }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .keyboardShortcut(.defaultAction)
+            .disabled(busy)
     }
 
     private func finish(_ url: URL, _ label: String) {
-        status = "\(label): \(url.path)"
-        Output.reveal(url)
+        status = "\(label): \(url.lastPathComponent)"
+        statusIsError = false
+        lastOutput = url
     }
     private func runSync(_ work: @escaping () throws -> String) {
         busy = true
         Task.detached {
-            do { let msg = try work(); await MainActor.run { status = msg; busy = false } }
-            catch { await MainActor.run { status = "⚠️ " + error.localizedDescription; busy = false } }
+            do { let msg = try work(); await MainActor.run { status = msg; statusIsError = false; busy = false } }
+            catch { await MainActor.run { status = error.localizedDescription; statusIsError = true; busy = false } }
         }
     }
 
     private func run() {
-        busy = true; status = ""; outputText = ""
+        busy = true; status = ""; statusIsError = false; outputText = ""; lastOutput = nil
         let tool = self.tool, files = self.files, folder = self.folder
         let text1 = self.text1, number1 = self.number1, number2 = self.number2
         let choice = self.choice, flag = self.flag
-        Task {
+        // Detached: heavy file work must not freeze the window.
+        Task.detached(priority: .userInitiated) {
+            var producedText = ""
             do {
                 let message: String
                 switch tool {
@@ -258,13 +399,13 @@ struct ToolView: View {
                 case .transcribe:
                     let file = try first(files)
                     let text = try await TextAudioTools.transcribe(file)
-                    outputText = text
+                    producedText = text
                     message = done(try TextAudioTools.saveText(text,
                         name: file.deletingPathExtension().lastPathComponent + "-transcript"), nil)
                 case .extractText:
                     let file = try first(files)
                     let text = try TextAudioTools.ocr(file)
-                    outputText = text
+                    producedText = text
                     message = done(try TextAudioTools.saveText(text,
                         name: file.deletingPathExtension().lastPathComponent + "-text"), nil)
                 case .cleanAudio:
@@ -273,12 +414,12 @@ struct ToolView: View {
                     guard !files.isEmpty, !text1.isEmpty else {
                         throw ToolError.message("Choose files and type a pattern like Trip-{n:03}.")
                     }
-                    outputText = try FileTools.batchRename(files: files, pattern: text1).joined(separator: "\n")
+                    producedText = try FileTools.batchRename(files: files, pattern: text1).joined(separator: "\n")
                     message = "Renamed in place. Details below."
                 case .findDuplicates:
                     guard let folder else { throw ToolError.message("Choose a folder first.") }
                     let groups = try FileTools.findDuplicates(in: folder)
-                    outputText = groups.isEmpty ? "No duplicates found. 🎉"
+                    producedText = groups.isEmpty ? "No duplicates found. 🎉"
                         : groups.map { $0.joined(separator: "\n") }.joined(separator: "\n\n")
                     message = "\(groups.count) duplicate group(s) found. Nothing was deleted."
                 case .qrCode:
@@ -294,20 +435,30 @@ struct ToolView: View {
                 case .storageExplorer:
                     guard let folder else { throw ToolError.message("Choose a folder first.") }
                     let rows = try FileTools.folderSizes(folder)
-                    outputText = rows.map { "\(CoreLogic.humanBytes($0.bytes))\t\($0.name)" }
+                    producedText = rows.map { "\(CoreLogic.humanBytes($0.bytes))\t\($0.name)" }
                         .joined(separator: "\n")
                     message = "Largest items in \(folder.lastPathComponent):"
                 case .batteryHealth:
-                    outputText = FileTools.batteryReport()
+                    producedText = FileTools.batteryReport()
                     message = "Battery report:"
-                case .recordAudio, .keepAwake:
+                case .recordAudio, .keepAwake,
+                     .largeOldFiles, .cacheCleaner, .appUninstaller,
+                     .loginItems, .trashManager, .diskBreakdown:
                     message = ""
                 }
-                status = message
+                await MainActor.run {
+                    outputText = producedText
+                    status = message
+                    statusIsError = false
+                    busy = false
+                }
             } catch {
-                status = "⚠️ " + error.localizedDescription
+                await MainActor.run {
+                    status = error.localizedDescription
+                    statusIsError = true
+                    busy = false
+                }
             }
-            busy = false
         }
     }
 
@@ -316,10 +467,10 @@ struct ToolView: View {
         return f
     }
     private func done(_ out: URL, _ original: URL?) -> String {
-        Output.reveal(out)
+        Task { @MainActor in lastOutput = out }
         if let original {
-            return "Done ✅ \(original.lastPathComponent) (\(original.sizeString)) → \(out.lastPathComponent) (\(out.sizeString))\n\(out.path)"
+            return "\(original.lastPathComponent) (\(original.sizeString)) → \(out.lastPathComponent) (\(out.sizeString))"
         }
-        return "Done ✅ \(out.lastPathComponent) (\(out.sizeString))\n\(out.path)"
+        return "\(out.lastPathComponent) (\(out.sizeString))"
     }
 }
