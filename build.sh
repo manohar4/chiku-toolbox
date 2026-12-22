@@ -8,7 +8,11 @@ APP="Chiku Toolbox.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/ChikuToolbox"
-# App icon (best effort: needs macOS iconutil/sips)
+# App icon: generated at build time (no binary asset in the repo),
+# then converted with macOS iconutil/sips when available.
+if [ ! -f Assets/AppIcon.png ] && command -v python3 >/dev/null; then
+  python3 scripts/make-icon.py Assets/AppIcon.png
+fi
 if [ -f Assets/AppIcon.png ] && command -v iconutil >/dev/null && command -v sips >/dev/null; then
   ICONSET="$(mktemp -d)/AppIcon.iconset"; mkdir -p "$ICONSET"
   for size in 16 32 64 128 256 512; do
