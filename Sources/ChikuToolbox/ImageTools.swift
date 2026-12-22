@@ -37,8 +37,12 @@ enum ImageTools {
         guard let observation = request.results?.first else {
             throw ToolError.message("No subject found in this photo.")
         }
-        let masked = try observation.generateMaskedImage(
+        let buffer = try observation.generateMaskedImage(
             ofInstances: observation.allInstances, from: handler, croppedToInstancesExtent: false)
+        let ci = CIImage(cvPixelBuffer: buffer)
+        guard let masked = CIContext().createCGImage(ci, from: ci.extent) else {
+            throw ToolError.message("Could not render background-removed image.")
+        }
         return try save(masked, name: baseName(input, "-no-bg"))
     }
 
